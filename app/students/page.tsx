@@ -11,7 +11,8 @@ import styles from './students.module.css';
 type Profile = { id: string; name?: string; username?: string | null; avatar_url?: string | null };
 type Chat = { id: string; kind: 'group' | 'direct'; name: string; display_name: string; avatar_url?: string | null; members_count: number; last_body?: string | null; last_at?: string | null; unread: number };
 type MessageStatus = 'sending' | 'sent' | 'delivered' | 'read' | 'failed';
-type Message = { id: string; chat_id: string; user_id: string; body: string; created_at: string; viewed?: boolean; user: Profile; pending?: boolean; failed?: boolean; status?: MessageStatus; media?: 'voice' | 'image' | 'view-once' | 'video'; reply_to?: { body: string; user: Profile } | null };
+type PollData = { question: string; options: string[]; counts: number[]; voted_index?: number | null; total: number };
+type Message = { id: string; chat_id: string; user_id: string; body: string; created_at: string; viewed?: boolean; user: Profile; pending?: boolean; failed?: boolean; status?: MessageStatus; media?: 'voice' | 'image' | 'view-once' | 'video'; reply_to?: { body: string; user: Profile } | null; poll?: PollData | null };
 type Bootstrap = { user: Profile | null; chats: Chat[]; contacts: Profile[] };
 type ChatFilter = 'all' | 'unread' | 'groups';
 type ChatInfo = { id: string; kind: 'group' | 'direct'; name: string; created_at: string; members: Array<Profile & { joined_at?: string }> };
@@ -63,6 +64,10 @@ const preview = (body?: string | null) => {
   if (body.startsWith('[image]')) return '📷 Photo';
   if (body.startsWith('[voice]')) return '🎙️ Voice note';
   if (body.startsWith('[video]')) return '🎥 Video';
+  if (body.startsWith('[poll]')) return '📊 Poll';
+  if (body.startsWith('[contact]')) return '👤 Contact';
+  if (body.startsWith('[location]')) return '📍 Location';
+  if (body.startsWith('[document]')) return '📄 Document';
   return body;
 };
 
@@ -94,6 +99,7 @@ export default function Students() {
   const [messageMenuId, setMessageMenuId] = useState<string | null>(null);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [attachmentOpen, setAttachmentOpen] = useState(false);
+  const [contactShareOpen, setContactShareOpen] = useState(false);
   const [wallpaperOpen, setWallpaperOpen] = useState(false);
   const [wallpaper, setWallpaper] = useState('classic');
   const [wallpaperError, setWallpaperError] = useState('');
@@ -106,6 +112,9 @@ export default function Students() {
   const [video, setVideo] = useState<File | null>(null);
   const [videoUrl, setVideoUrl] = useState('');
   const [replyTo, setReplyTo] = useState<Message | null>(null);
+  const [pollOpen, setPollOpen] = useState(false);
+  const [pollQuestion, setPollQuestion] = useState('');
+  const [pollOptions, setPollOptions] = useState(['', '']);
   const [reactions, setReactions] = useState<Record<string, string[]>>({});
   const [pinnedChats, setPinnedChats] = useState<string[]>([]);
   const [mutedChats, setMutedChats] = useState<string[]>([]);
@@ -117,6 +126,7 @@ export default function Students() {
   const selectedChatRef = useRef('');
   const input = useRef<HTMLTextAreaElement>(null);
   const attachmentInput = useRef<HTMLInputElement>(null);
+  const documentInput = useRef<HTMLInputElement>(null);
   const cameraInput = useRef<HTMLInputElement>(null);
   const bottom = useRef<HTMLDivElement>(null);
   const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -354,6 +364,20 @@ export default function Students() {
   }
 
   function renderMessageBody(value: string): ReactNode {
+    if (value.startsWith('[location]')) {
+      try {
+        const location = JSON.parse(value.slice(10)) as { latitude: number; longitude: number };
+        const url = `https://www.openstreetmap.org/?mlat=${encodeURIComponent(location.latitude)}&mlon=${encodeURIComponent(location.longitude)}#map=16/${encodeURIComponent(location.latitude)}/${encodeURIComponent(location.longitude)}`;
+        return <a className={styles.locationCard} href={url} target="_blank" rel="noreferrer"><MapPin size={20}/><span><strong>Shared location</strong><small>{location.latitude.toFixed(5)}, {location.longitude.toFixed(5)}</small></span></a>;
+      } catch { return '📍 Location'; }
+    }
+    if (value.startsWith('[contact]')) {
+      try {
+        const contact = JSON.parse(value.slice(9)) as Profile;
+        const contactLabel = label(contact);
+        return <button type="button" className={styles.sharedContact} onClick={() => void startDirect(contact)}><span>{contact.avatar_url ? <img src={contact.avatar_url} alt=""/> : initials(contact)}</span><span><strong>{contactLabel}</strong><small>{contact.username ? `@${contact.username}` : 'Student'}</small></span><MessageCircle size={18}/></button>;
+      } catch { return '👤 Contact'; }
+    }
     return value.split(/(@[a-zA-Z0-9._-]+)/g).map((part, index) => part.startsWith('@') ? <span className={styles.mention} key={`${part}-${index}`}>{part}</span> : part);
   }
 
@@ -460,6 +484,23 @@ export default function Students() {
     } finally { setSending(false); }
   }
 
+  async function sendDocument(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0]; event.target.value = ''; if (!file || !selectedChat) return;
+    if (file.type !== 'application/pdf' || file.size === 0 || file.size > 10 * 1024 * 1024) { setNotice('Choose a PDF document under 10 MB.'); return; }
+    const pending = addPendingMessage('[document]pending', undefined);
+    setSending(true); setNotice('');
+    try {
+      const form = new FormData(); form.append('file', file); form.append('chat_id', selectedChat.id);
+      await read<{ ok: true }>(await fetch('/api/students/document', { method: 'POST', body: form }));
+      if (pending) finishPending(pending.id);
+      updateChatPreview(selectedChat.id, '[document]');
+      void loadMessages(selectedChat.id, true);
+    } catch (error) {
+      if (pending) failPending(pending.id);
+      setNotice((error as Error).message);
+    } finally { setSending(false); }
+  }
+
   async function openViewOnce(id: string) {
     setBusy(true); setNotice('');
     try { const response = await fetch(`/api/students/image?id=${encodeURIComponent(id)}`, { method: 'PUT', cache: 'no-store' }); if (!response.ok) throw new Error('This photo has already been opened or is unavailable.'); const blob = await response.blob(); setMessages(previous => previous.map(message => message.id === id ? { ...message, viewed: true } : message)); setOpenedPhoto(URL.createObjectURL(blob)); }
@@ -540,10 +581,42 @@ export default function Students() {
     if (kind === 'gallery') { attachmentInput.current?.click(); return; }
     if (kind === 'camera') { cameraInput.current?.click(); return; }
     if (kind === 'audio') { void startRecording(); return; }
-    if (kind === 'location') { setNotice('Location sharing is coming soon.'); return; }
-    if (kind === 'contact') { setNotice('Contact sharing is coming soon.'); return; }
-    if (kind === 'poll') { setNotice('Polls are coming soon.'); return; }
-    setNotice('Document sharing is coming soon.');
+    if (kind === 'location') {
+      if (!navigator.geolocation) { setNotice('Location sharing is not supported in this browser.'); return; }
+      navigator.geolocation.getCurrentPosition(
+        position => { const { latitude, longitude } = position.coords; void sendText(`[location]${JSON.stringify({ latitude, longitude })}`); },
+        () => setNotice('Location access was denied. Allow location access and try again.'),
+        { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 },
+      );
+      return;
+    }
+    if (kind === 'contact') { setContactShareOpen(true); return; }
+    if (kind === 'poll') { setPollOpen(true); setEmojiOpen(false); return; }
+    documentInput.current?.click();
+  }
+
+  async function voteOnPoll(messageId: string, optionIndex: number) {
+    try {
+      const result = await read<{ ok: true; poll: PollData }>(await post('/api/students/chat', { action: 'poll-vote', message_id: messageId, option_index: optionIndex }));
+      setMessages(previous => previous.map(message => message.id === messageId ? { ...message, poll: result.poll } : message));
+    } catch (error) {
+      setNotice((error as Error).message);
+    }
+  }
+
+  async function shareContact(contact: Profile) {
+    setContactShareOpen(false);
+    await sendText(`[contact]${JSON.stringify({ id: contact.id, name: contact.name || '', username: contact.username || '', avatar_url: contact.avatar_url || '' })}`);
+  }
+
+  async function sendPoll() {
+    const question = pollQuestion.trim();
+    const options = pollOptions.map(option => option.trim()).filter(Boolean);
+    if (!question || options.length < 2) { setNotice('Add a poll question and at least two options.'); return; }
+    if (options.length > 6) { setNotice('A poll can have up to six options.'); return; }
+    const payload = `[poll]${JSON.stringify({ question, options })}`;
+    setPollOpen(false); setPollQuestion(''); setPollOptions(['', '']);
+    await sendText(payload);
   }
 
   function renderStatus(message: Message, mine: boolean) {
@@ -583,6 +656,7 @@ export default function Students() {
                 const isViewOnce = message.media === 'view-once' || message.body === '[view-once]';
                 const isImage = message.media === 'image' || /^\[image\][0-9a-f-]{36}\/[0-9a-f-]{36}\.(jpg|png|webp)$/i.test(message.body);
                 const isVideo = message.media === 'video' || /^\[video\][0-9a-f-]{36}\/[0-9a-f-]{36}\.(mp4|webm|mov)$/i.test(message.body);
+                const isDocument = /^\[document\][0-9a-f-]{36}\/[0-9a-f-]{36}\.pdf$/i.test(message.body);
                 const mediaBubble = isImage || isVideo || isViewOnce;
                 const messageReactions = reactions[message.id] || [];
                 return <Fragment key={message.id}>{(!previous || dayKey(previous.created_at) !== dayKey(message.created_at)) && <div className={styles.dateSeparator}><span>{dateLabel(message.created_at)}</span></div>}{selectedChat.unread > 0 && index === Math.max(0, visibleMessages.length - selectedChat.unread) && <div className={styles.unreadDivider}><span>UNREAD MESSAGES</span></div>}<article className={`${styles.message} ${mine ? styles.mine : ''} ${grouped ? styles.messageGrouped : ''}`} onContextMenu={event => { event.preventDefault(); setMessageMenuId(message.id); }} onTouchStart={() => beginHold(message.id)} onTouchEnd={endHold} onTouchMove={endHold}>
@@ -590,7 +664,7 @@ export default function Students() {
                   <div className={`${styles.bubble} ${mediaBubble ? styles.mediaBubble : ''}`}>
                     {!mine && selectedChat.kind === 'group' && !grouped && <strong style={{ color: senderColor(message.user_id) }}>{label(message.user)}</strong>}
                     {message.reply_to && <div className={styles.replyQuote}><strong>{label(message.reply_to.user)}</strong><span>{preview(message.reply_to.body)}</span></div>}
-                    {isViewOnce ? <button type="button" className={styles.viewOnceButton} disabled={busy || sending || mine || Boolean(message.viewed) || Boolean(message.pending)} onClick={() => void openViewOnce(message.id)}><EyeOff size={17}/> {message.pending ? 'Sending…' : mine ? 'View-once photo' : message.viewed ? 'Opened' : 'Open photo'}</button> : isVoice ? message.pending ? <div className={styles.pendingMedia}><Mic size={16}/> {message.failed ? 'Voice note failed' : 'Sending voice note…'}</div> : <audio className={styles.voiceAudio} controls preload="none" src={`/api/students/voice?id=${encodeURIComponent(message.id)}`} aria-label="Voice note"/> : isVideo ? message.pending ? <div className={styles.pendingMedia}><FileVideo size={16}/> {message.failed ? 'Video failed' : 'Sending video…'}</div> : <video className={styles.chatVideo} controls preload="metadata" src={`/api/students/video?id=${encodeURIComponent(message.id)}`} aria-label="Shared video"/> : isImage ? message.pending ? <div className={styles.pendingMedia}><ImageIcon size={16}/> {message.failed ? 'Photo failed' : 'Sending photo…'}</div> : <img className={styles.chatImage} loading="lazy" src={`/api/students/image?id=${encodeURIComponent(message.id)}`} alt="Shared photo"/> : <p>{renderMessageBody(message.body)}</p>}
+                    {message.poll ? <div className={styles.pollBubble}><strong>{message.poll.question}</strong>{message.poll.options.map((option, optionIndex) => { const count = message.poll?.counts[optionIndex] || 0; const percentage = message.poll?.total ? Math.round((count / message.poll.total) * 100) : 0; return <button type="button" key={option} className={message.poll?.voted_index === optionIndex ? styles.pollOptionSelected : styles.pollOption} onClick={() => void voteOnPoll(message.id, optionIndex)}><span style={{ width: `${percentage}%` }}/><b>{option}</b><small>{percentage}%</small></button>; })}<small className={styles.pollTotal}>{message.poll.total} vote{message.poll.total === 1 ? '' : 's'}</small></div> : isViewOnce ? <button type="button" className={styles.viewOnceButton} disabled={busy || sending || mine || Boolean(message.viewed) || Boolean(message.pending)} onClick={() => void openViewOnce(message.id)}><EyeOff size={17}/> {message.pending ? 'Sending…' : mine ? 'View-once photo' : message.viewed ? 'Opened' : 'Open photo'}</button> : isVoice ? message.pending ? <div className={styles.pendingMedia}><Mic size={16}/> {message.failed ? 'Voice note failed' : 'Sending voice note…'}</div> : <audio className={styles.voiceAudio} controls preload="none" src={`/api/students/voice?id=${encodeURIComponent(message.id)}`} aria-label="Voice note"/> : isVideo ? message.pending ? <div className={styles.pendingMedia}><FileVideo size={16}/> {message.failed ? 'Video failed' : 'Sending video…'}</div> : <video className={styles.chatVideo} controls preload="metadata" src={`/api/students/video?id=${encodeURIComponent(message.id)}`} aria-label="Shared video"/> : isImage ? message.pending ? <div className={styles.pendingMedia}><ImageIcon size={16}/> {message.failed ? 'Photo failed' : 'Sending photo…'}</div> : <img className={styles.chatImage} loading="lazy" src={`/api/students/image?id=${encodeURIComponent(message.id)}`} alt="Shared photo"/> : isDocument ? message.pending ? <div className={styles.pendingMedia}><FileText size={16}/> {message.failed ? 'Document failed' : 'Sending document…'}</div> : <a className={styles.documentCard} href={`/api/students/document?id=${encodeURIComponent(message.id)}`} target="_blank" rel="noreferrer"><FileText size={24}/><span><strong>PDF document</strong><small>Open or download</small></span></a> : <p>{renderMessageBody(message.body)}</p>}
                     <div className={styles.messageMeta}><small>{messageTime(message.created_at)}</small>{renderStatus(message, mine)}</div>
                     {messageReactions.length > 0 && <div className={styles.reactionBar}>{messageReactions.map(emoji => <span className={styles.reactionBadge} key={emoji}>{emoji}</span>)}</div>}
                     {messageMenuId === message.id && <div className={styles.messageMenu} role="menu"><div className={styles.reactionChoices}>{reactionEmojis.map(emoji => <button type="button" key={emoji} role="menuitem" aria-label={`React ${emoji}`} onClick={() => reactTo(message.id, emoji)}>{emoji}</button>)}</div><button type="button" role="menuitem" onClick={() => beginReply(message)}><Reply size={14}/> Reply</button><button type="button" role="menuitem" onClick={() => void copyMessage(message)}><Copy size={14}/> Copy</button><button type="button" role="menuitem" onClick={() => forwardMessage(message)}><Forward size={14}/> Forward</button><button type="button" role="menuitem" onClick={() => void deleteMessage(message.id, 'me')}><Trash2 size={14}/> Delete for me</button>{mine && <button type="button" role="menuitem" onClick={() => void deleteMessage(message.id, 'everyone')}><Trash2 size={14}/> Delete for everyone</button>}</div>}
@@ -601,9 +675,11 @@ export default function Students() {
             </div>
             {photo ? <div className={styles.photoComposer}><Camera size={18}/><span>{photo.name}</span><button type="button" className={styles.viewOnceToggle} aria-pressed={viewOnce} onClick={() => setViewOnce(!viewOnce)}><EyeOff size={15}/> {viewOnce ? 'View once on' : 'View once off'}</button><button type="button" onClick={() => setPhoto(null)} aria-label="Discard photo"><X size={20}/></button><button type="button" className={styles.sendButton} disabled={busy || sending} onClick={() => void sendImage()} aria-label="Send photo"><Send size={20}/></button></div> : video ? <div className={styles.videoComposer}><FileVideo size={18}/><span>{video.name}</span><video className={styles.videoPreview} controls muted src={videoUrl} aria-label="Preview video"/><button type="button" onClick={() => setVideo(null)} aria-label="Discard video"><X size={20}/></button><button type="button" className={styles.sendButton} disabled={busy || sending} onClick={() => void sendVideo()} aria-label="Send video"><Send size={20}/></button></div> : recording || voice ? <div className={styles.voiceComposer}>{recording ? <><span className={styles.recordingDot}/> Recording voice note… <button type="button" className={styles.sendButton} onClick={stopRecording} aria-label="Stop recording"><Square size={18}/></button></> : <><button type="button" className={styles.emojiButton} disabled={busy || sending} onClick={() => setVoice(null)} aria-label="Discard voice note"><Trash2 size={20}/></button><audio className={styles.voicePreview} controls src={voiceUrl} aria-label="Preview voice note"/><button type="button" className={styles.sendButton} disabled={busy || sending} onClick={() => void sendVoice()} aria-label="Send voice note"><Send size={20}/></button></>}</div> : <form className={styles.composer} onSubmit={send}>
               {replyTo && <div className={styles.replyComposer}><div><strong>Replying to {label(replyTo.user)}</strong><span>{preview(replyTo.body)}</span></div><button type="button" onClick={() => setReplyTo(null)} aria-label="Cancel reply"><X size={17}/></button></div>}
+              {pollOpen && <div className={styles.pollComposer}><div className={styles.pollComposerHeader}><strong>Create poll</strong><button type="button" onClick={() => setPollOpen(false)} aria-label="Close poll"><X size={17}/></button></div><label>Question<input value={pollQuestion} onChange={event => setPollQuestion(event.target.value)} maxLength={160} placeholder="Ask the community"/></label>{pollOptions.map((option, index) => <label key={index}>Option {index + 1}<input value={option} onChange={event => setPollOptions(previous => previous.map((value, optionIndex) => optionIndex === index ? event.target.value : value))} maxLength={80} placeholder={`Option ${index + 1}`}/>{pollOptions.length > 2 && <button type="button" className={styles.pollRemoveOption} onClick={() => setPollOptions(previous => previous.filter((_, optionIndex) => optionIndex !== index))} aria-label={`Remove option ${index + 1}`}><X size={14}/></button>}</label>)}{pollOptions.length < 6 && <button type="button" className={styles.pollAddOption} onClick={() => setPollOptions(previous => [...previous, ''])}><Plus size={15}/> Add option</button>}<button type="button" className={styles.primary} disabled={!pollQuestion.trim() || pollOptions.filter(option => option.trim()).length < 2} onClick={() => void sendPoll()}>Send poll</button></div>}
+              {contactShareOpen && <div className={styles.contactSharePicker}><div className={styles.contactShareHeader}><strong>Share a contact</strong><button type="button" onClick={() => setContactShareOpen(false)} aria-label="Close contact picker"><X size={17}/></button></div>{data.contacts.length ? data.contacts.map(contact => <button type="button" className={styles.contactShareRow} key={contact.id} onClick={() => void shareContact(contact)}><span>{contact.avatar_url ? <img src={contact.avatar_url} alt=""/> : initials(contact)}</span><span><strong>{label(contact)}</strong><small>{contact.username ? `@${contact.username}` : 'Student'}</small></span></button>) : <p className={styles.emptyContacts}>No other students yet.</p>}</div>}
               <div className={styles.composerRow}><button type="button" className={styles.emojiButton} aria-label={emojiOpen ? 'Close emoji picker' : 'Open emoji picker'} aria-expanded={emojiOpen} onClick={() => setEmojiOpen(!emojiOpen)}><Smile size={22}/></button><div className={styles.composerField}><textarea ref={input} value={body} onChange={event => onBodyChange(event.target.value, event.target.selectionStart)} onKeyDown={onBodyKeyDown} onSelect={() => { if (input.current) updateMentionState(input.current.value, input.current.selectionStart || 0); }} maxLength={1000} rows={1} aria-label="Message" placeholder="Type a message" aria-autocomplete="list" aria-controls="student-mention-list"/><button type="button" className={styles.attachButton} onClick={() => { setAttachmentOpen(!attachmentOpen); setEmojiOpen(false); }} aria-label="Attach" aria-expanded={attachmentOpen}><Plus size={21}/></button>{emojiOpen && <div className={styles.emojiPicker} aria-label="Choose an emoji">{emojis.map(emoji => <button type="button" key={emoji} onClick={() => addEmoji(emoji)} aria-label={`Add ${emoji}`}>{emoji}</button>)}</div>}{mentionQuery !== null && <div className={styles.mentionPicker} id="student-mention-list" role="listbox" aria-label="Mention a student">{mentionOptions.length ? mentionOptions.map((profile, index) => <button type="button" role="option" aria-selected={mentionIndex === index} className={`${styles.mentionOption} ${mentionIndex === index ? styles.mentionOptionActive : ''}`} key={profile.id} onMouseDown={event => event.preventDefault()} onClick={() => selectMention(profile)}><span className={styles.mentionAvatar}>{profile.avatar_url ? <img src={profile.avatar_url} alt=""/> : initials(profile)}</span><span className={styles.mentionCopy}><strong>@{mentionHandle(profile)}</strong><small>{label(profile)}</small></span></button>) : <p className={styles.mentionEmpty}>No matching students</p>}</div>}</div><button type="button" className={styles.cameraButton} onClick={() => cameraInput.current?.click()} aria-label="Camera"><Camera size={21}/></button>{body.trim() ? <button type="submit" className={styles.sendButton} aria-label="Send message" disabled={busy || sending}><Send size={20}/></button> : <button type="button" className={styles.sendButton} disabled={busy || sending} onClick={() => void startRecording()} aria-label="Record voice note"><Mic size={20}/></button>}</div>
               {attachmentOpen && <div className={styles.attachSheet} role="dialog" aria-label="Attach menu"><div className={styles.attachSheetHandle}/><strong>Attach</strong><div className={styles.attachGrid}>{([['document', FileText, 'Document'], ['camera', Camera, 'Camera'], ['gallery', ImageIcon, 'Gallery'], ['audio', Mic, 'Audio'], ['location', MapPin, 'Location'], ['contact', Users, 'Contact'], ['poll', Plus, 'Poll']] as const).map(([kind, Icon, name]) => <button type="button" key={kind} onClick={() => chooseAttachment(kind)}><span className={styles.attachIcon}><Icon size={21}/></span><small>{name}</small></button>)}</div></div>}
-              <input ref={attachmentInput} type="file" accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime" disabled={busy || sending} onChange={handleMediaFile}/><input ref={cameraInput} type="file" accept="image/*,video/*" capture="environment" disabled={busy || sending} onChange={handleMediaFile}/>
+              <input ref={attachmentInput} type="file" accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime" disabled={busy || sending} onChange={handleMediaFile}/><input ref={documentInput} type="file" accept="application/pdf" disabled={busy || sending} onChange={sendDocument}/><input ref={cameraInput} type="file" accept="image/*,video/*" capture="environment" disabled={busy || sending} onChange={handleMediaFile}/>
             </form>}
             <div className={styles.chatToolbar}><button type="button" onClick={() => setWallpaperOpen(!wallpaperOpen)}><ImageIcon size={15}/> Wallpaper</button><button type="button" onClick={() => void openChatInfo()}><Info size={15}/> Chat info</button><span>Messages are protected by your account session.</span></div>
           </> : <div className={styles.noChat}><MessageCircle size={46}/><h2>Student Block</h2><p>Select a conversation or start a new chat.</p></div>}

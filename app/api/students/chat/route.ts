@@ -60,6 +60,17 @@ export async function POST(request: Request) {
       return Response.json({ ok: true, chat_id: chatId });
     }
 
+    if (action === 'poll-vote') {
+      const messageId = typeof body.message_id === 'string' ? body.message_id : '';
+      const optionIndex = typeof body.option_index === 'number' ? body.option_index : -1;
+      if (!uuid.test(messageId) || !Number.isInteger(optionIndex) || optionIndex < 0) return Response.json({ error: 'Invalid poll vote.' }, { status: 400 });
+      const poll = await supabase('/rest/v1/rpc/student_chat_poll_vote', token, {
+        method: 'POST',
+        body: JSON.stringify({ target_message_id: messageId, target_option_index: optionIndex }),
+      });
+      return Response.json({ ok: true, poll });
+    }
+
     if (action === 'read') {
       const chatId = typeof body.chat_id === 'string' ? body.chat_id : '';
       if (!uuid.test(chatId)) return Response.json({ error: 'Invalid chat.' }, { status: 400 });
@@ -83,9 +94,9 @@ export async function POST(request: Request) {
         body: JSON.stringify({ target_message_id: messageId, delete_for: deleteFor }),
       });
       if (deleteFor === 'everyone' && message?.user_id === user.id && typeof message.body === 'string') {
-        const media = /^\[(voice|image|video)\]([0-9a-f-]{36}\/[^/]+\.(?:webm|ogg|mp4|mov|jpg|png|webp))$/i.exec(message.body);
+        const media = /^\[(voice|image|video|document)\]([0-9a-f-]{36}\/[^/]+\.(?:webm|ogg|mp4|mov|jpg|png|webp|pdf))$/i.exec(message.body);
         if (media && media[2].startsWith(`${user.id}/`)) {
-          const bucket = media[1] === 'voice' ? 'student-voice' : media[1] === 'image' ? 'student-chat-images' : 'student-chat-videos';
+          const bucket = media[1] === 'voice' ? 'student-voice' : media[1] === 'image' ? 'student-chat-images' : media[1] === 'document' ? 'student-chat-documents' : 'student-chat-videos';
           await supabase(`/storage/v1/object/${bucket}/${media[2]}`, token, { method: 'DELETE' }).catch(() => {});
         }
       }
