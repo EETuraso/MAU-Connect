@@ -73,6 +73,7 @@
 .metricsGrid strong,.metricsGrid span{display:block}.metricsGrid strong{font-size:24px;color:#216547}.metricsGrid span{font-size:11px;color:#687b6b;margin-top:5px}
 .metricsDays{max-height:220px;overflow:auto}.metricsDays>div{display:flex;justify-content:space-between;border-bottom:1px solid #e5ece3;padding:8px 2px;font-size:12px}
 @media(max-width:600px){.metricsGrid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.newsAdminRow{display:flex;align-items:flex-start;gap:18px;padding:20px 0;border-bottom:1px solid #edf1e7}.newsAdminRow:last-child{border:0}.newsAdminContent{min-width:0;flex:1}.newsAdminContent strong,.newsAdminContent time{display:block}.newsAdminContent strong{font-size:13px;font-weight:600;color:#3c5634}.newsAdminContent time{margin-top:5px;font-size:10px;color:#9ba58e}.newsAdminContent p{margin:10px 0 0;color:#71806f;font-size:12px;line-height:1.7;white-space:pre-wrap;overflow-wrap:anywhere}.newsAdminRow>button{display:flex;align-items:center;gap:6px;padding:8px;font-size:11px}@media(max-width:550px){.newsAdminRow{gap:8px}.newsAdminRow>button{font-size:0}.newsAdminRow>button svg{width:17px}}
 :global(html.dark) .shell{background:#101814;color:#e8f1ea}
 :global(html.dark) .sidebar,:global(html.dark) .topbar{background:#18251d;border-color:#2d4436}
 :global(html.dark) .brand,:global(html.dark) .account,:global(html.dark) .heading h1,:global(html.dark) .panelHeading h2,:global(html.dark) .stat>strong,:global(html.dark) .itemCell strong,:global(html.dark) .sellerInfo>strong,:global(html.dark) .reportRow strong{color:#e8f1ea}
