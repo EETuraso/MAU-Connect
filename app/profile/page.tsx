@@ -12,6 +12,9 @@ async function read<T>(response: Response): Promise<T> {
   if (!response.ok) throw new Error(result && typeof result === 'object' && 'error' in result && typeof result.error === 'string' ? result.error : 'Something went wrong. Please try again.');
   return result as T;
 }
+async function fetchProfile() {
+  return read<{ user?: Profile | null; demo?: boolean }>(await fetch('/api/market', { cache: 'no-store' }));
+}
 export default function ProfilePage() {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [loading, setLoading] = useState(true);
@@ -20,10 +23,20 @@ export default function ProfilePage() {
   const [message, setMessage] = useState('');
   const [photoError, setPhotoError] = useState('');
   async function refresh() {
-    const data = await read<{ user?: Profile | null; demo?: boolean }>(await fetch('/api/market', { cache: 'no-store' }));
+    const data = await fetchProfile();
     setProfile(data.user || null);
   }
-  useEffect(() => { refresh().catch(error => setMessage((error as Error).message)).finally(() => setLoading(false)); }, []);
+  useEffect(() => {
+    let active = true;
+    fetchProfile().then(data => {
+      if (active) setProfile(data.user || null);
+    }).catch(error => {
+      if (active) setMessage((error as Error).message);
+    }).finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => { active = false; };
+  }, []);
   async function upload(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0]; if (!file) return;
     setBusy(true); setMessage('');

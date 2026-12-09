@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 
 type Conversation = { id: string; buyer_id: string; seller_id: string; listing: { title: string } | null };
 type Message = { id: string; sender_id: string; body: string; created_at: string };
+type InboxSnapshot = { conversations: Conversation[]; userId: string; messages?: Message[] };
 async function read<T>(response: Response): Promise<T> {
   const body = await response.json() as { error?: string } & T;
   if (!response.ok) throw new Error(body.error || 'Unable to load messages.');
@@ -16,23 +17,35 @@ export default function Messages({ initialConversation }: { initialConversation?
   const [text, setText] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const load = useCallback(async () => {
-    try {
-      const inbox = await read<{ conversations: Conversation[]; userId: string }>(await fetch('/api/messages', { cache: 'no-store' }));
-      setConversations(inbox.conversations); setUserId(inbox.userId);
-      if (selected) {
-        const thread = await read<{ messages: Message[] }>(await fetch('/api/messages?conversation=' + encodeURIComponent(selected), { cache: 'no-store' }));
-        setMessages(thread.messages);
-      }
-      setError('');
-    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Unable to load messages.'); }
+  const load = useCallback(async (): Promise<InboxSnapshot> => {
+    const inbox = await read<{ conversations: Conversation[]; userId: string }>(await fetch('/api/messages', { cache: 'no-store' }));
+    if (!selected) return inbox;
+    const thread = await read<{ messages: Message[] }>(await fetch('/api/messages?conversation=' + encodeURIComponent(selected), { cache: 'no-store' }));
+    return { ...inbox, messages: thread.messages };
   }, [selected]);
-  useEffect(() => { void load(); const timer = setInterval(() => void load(), 10000); return () => clearInterval(timer); }, [load]);
+  const applyLoad = useCallback((snapshot: InboxSnapshot) => {
+    setConversations(snapshot.conversations); setUserId(snapshot.userId);
+    if (snapshot.messages) setMessages(snapshot.messages);
+    setError('');
+  }, []);
+  useEffect(() => {
+    let active = true;
+    const update = () => {
+      void load().then(snapshot => {
+        if (active) applyLoad(snapshot);
+      }).catch(cause => {
+        if (active) setError(cause instanceof Error ? cause.message : 'Unable to load messages.');
+      });
+    };
+    update();
+    const timer = setInterval(update, 10000);
+    return () => { active = false; clearInterval(timer); };
+  }, [load, applyLoad]);
   async function send(event: FormEvent) {
     event.preventDefault(); if (!text.trim() || !selected) return; setBusy(true); setError('');
     try {
       await read(await fetch('/api/messages', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'send', conversationId: selected, message: text }) }));
-      setText(''); await load();
+      setText(''); applyLoad(await load());
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Unable to send message.'); }
     finally { setBusy(false); }
   }

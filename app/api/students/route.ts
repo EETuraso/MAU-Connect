@@ -11,23 +11,23 @@ export async function GET(request: Request) {
       return Response.json({ user: null, messages: [] });
     }
     if (new URL(request.url).searchParams.get('members') === '1') {
-      const members = await supabase('/rest/v1/rpc/student_group_info', token, { method: 'POST', body: '{}' });
+      const members = await supabase<unknown[]>('/rest/v1/rpc/student_group_info', token, { method: 'POST', body: '{}' });
       return Response.json({ members }, { headers: { 'Cache-Control': 'private, no-store' } });
     }
     if (resourcesOnly) {
       const [past_questions, handouts] = await Promise.all([
-        supabase('/rest/v1/past_questions?select=id,title,course,level,year,created_at&order=year.desc,created_at.desc', token),
-        supabase('/rest/v1/handouts?select=id,title,course,description,created_at&order=created_at.desc', token),
+        supabase<Array<Record<string, unknown>>>('/rest/v1/past_questions?select=id,title,course,level,year,created_at&order=year.desc,created_at.desc', token),
+        supabase<Array<Record<string, unknown>>>('/rest/v1/handouts?select=id,title,course,description,created_at&order=created_at.desc', token),
       ]);
       return Response.json({ user: { id: user.id }, past_questions, handouts }, { headers: { 'Cache-Control': 'private, no-store' } });
     }
     const [messages, , profiles] = await Promise.all([
       supabase('/rest/v1/rpc/student_room_messages', token, { method: 'POST', body: '{}' }),
       chatOnly ? Promise.resolve(null) : supabase('/rest/v1/rpc/student_group_info', token, { method: 'POST', body: '{}' }),
-      chatOnly ? Promise.resolve(null) : supabase(`/rest/v1/profiles?id=eq.${user.id}&select=id,name,username,avatar_url`, token),
+      chatOnly ? Promise.resolve(null) :       chatOnly ? Promise.resolve(null) : supabase<Array<{ id: string; name?: string; username?: string | null; avatar_url?: string | null }>>(`/rest/v1/profiles?id=eq.${user.id}&select=id,name,username,avatar_url`, token),
     ]);
     if (chatOnly) return Response.json({ messages });
-    if (!profiles[0]) return Response.json({ error: 'Your student profile is unavailable. Please contact support.' }, { status: 403 });
+    if (!profiles?.[0]) return Response.json({ error: 'Your student profile is unavailable. Please contact support.' }, { status: 403 });
     return Response.json({ user: profiles[0], messages });
   } catch {
     return Response.json({ error: 'Student Block could not load. Please try again.' }, { status: 503 });
@@ -46,7 +46,7 @@ export async function POST(request: Request) {
     if (input.action === 'delete_message') {
       const id = typeof input.id === 'string' ? input.id : '';
       if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return Response.json({ error: 'Invalid message.' }, { status: 400 });
-      const rows = await supabase(`/rest/v1/student_messages?id=eq.${id}&user_id=eq.${user.id}&select=id,body`, token);
+      const rows = await supabase<Array<{ id: string; body: string }>>(`/rest/v1/student_messages?id=eq.${id}&user_id=eq.${user.id}&select=id,body`, token);
       if (!rows.length) return Response.json({ error: 'Message not found.' }, { status: 404 });
       await supabase(`/rest/v1/student_messages?id=eq.${id}&user_id=eq.${user.id}`, token, { method: 'DELETE' });
       const match = typeof rows[0].body === 'string' ? /^\[(voice|image)\]([0-9a-f-]{36}\/[0-9a-f-]{36}\.(?:webm|ogg|mp4|jpg|png|webp))$/i.exec(rows[0].body) : null;

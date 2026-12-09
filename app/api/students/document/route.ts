@@ -41,13 +41,13 @@ export async function GET(request: Request) {
   const id = new URL(request.url).searchParams.get('id') || '';
   if (!/^[0-9a-f-]{36}$/i.test(id)) return new Response(null, { status: 400 });
   try {
-    const message = await supabase('/rest/v1/rpc/student_chat_message', token, {
+    const message = await supabase<{ user_id?: string; body?: string }>('/rest/v1/rpc/student_chat_message', token, {
       method: 'POST',
       body: JSON.stringify({ target_message_id: id }),
     });
     const match = typeof message?.body === 'string' ? /^\[document\]([0-9a-f-]{36}\/([0-9a-f-]{36})\.pdf)$/i.exec(message.body) : null;
     if (!match || !match[1].startsWith(`${message.user_id}/`) || !pathPattern.test(match[1])) return new Response(null, { status: 404 });
-    const result = await supabase(`/storage/v1/object/sign/student-chat-documents/${match[1]}`, token, {
+    const result = await supabase<{ signedURL: string }>(`/storage/v1/object/sign/student-chat-documents/${match[1]}`, token, {
       method: 'POST',
       body: JSON.stringify({ expiresIn: 60, download: `${id}.pdf` }),
     });

@@ -51,13 +51,13 @@ export async function GET(request: Request) {
   const id = new URL(request.url).searchParams.get('id') || '';
   if (!uuid.test(id)) return new Response(null, { status: 400 });
   try {
-    const message = await supabase('/rest/v1/rpc/student_chat_message', token, {
+    const message = await supabase<{ user_id?: string; body?: string }>('/rest/v1/rpc/student_chat_message', token, {
       method: 'POST',
       body: JSON.stringify({ target_message_id: id }),
     });
     const path = typeof message?.body === 'string' && message.body.startsWith(prefix) ? message.body.slice(prefix.length) : '';
     if (!pathPattern.test(path) || !path.startsWith(`${message.user_id}/`)) return new Response(null, { status: 404 });
-    const result = await supabase(`/storage/v1/object/sign/student-chat-videos/${path}`, token, {
+    const result = await supabase<{ signedURL: string }>(`/storage/v1/object/sign/student-chat-videos/${path}`, token, {
       method: 'POST',
       body: JSON.stringify({ expiresIn: 60 }),
     });

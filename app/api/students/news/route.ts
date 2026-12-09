@@ -8,7 +8,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 async function activeProfile(userId: string, token: string) {
-  const profiles = await supabase(`/rest/v1/profiles?id=eq.${userId}&select=id,role,suspended`, token);
+  const profiles = await supabase<Array<{ id: string; role: string; suspended: boolean }>>(`/rest/v1/profiles?id=eq.${userId}&select=id,role,suspended`, token);
   const profile = profiles[0];
   if (!profile || profile.suspended) return null;
   return profile as { id: string; role: string; suspended: boolean };
@@ -21,7 +21,7 @@ export async function GET() {
     if (!user || !token) return Response.json({ error: 'Sign in to view student news.' }, { status: 401 });
     const profile = await activeProfile(user.id, token);
     if (!profile) return Response.json({ error: 'An active student account is required.' }, { status: 403 });
-    const news = await supabase('/rest/v1/student_news?select=id,title,body,created_at&order=created_at.desc', token);
+    const news = await supabase<Array<{ id: string; title: string; body: string; created_at: string }>>('/rest/v1/student_news?select=id,title,body,created_at&order=created_at.desc', token);
     return Response.json({ user: { id: profile.id, role: profile.role }, news }, { headers: { 'Cache-Control': 'private, no-store' } });
   } catch {
     return Response.json({ error: 'Student news could not load. Please try again.' }, { status: 503 });

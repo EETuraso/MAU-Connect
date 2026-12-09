@@ -69,10 +69,10 @@ useEffect(()=>{
   });
   return()=>controller.abort();
 },[applyMarket]);
-useEffect(()=>{if(!ready||!user)return;const params=new URLSearchParams(window.location.search);if(params.get('dashboard')==='1'){window.history.replaceState(null,'',window.location.pathname);if(user.role==='admin')router.push('/admin');else setView('seller')}},[ready,user,router]);
+useEffect(()=>{if(!ready||!user)return;const params=new URLSearchParams(window.location.search);if(params.get('dashboard')==='1'){window.history.replaceState(null,'',window.location.pathname);if(user.role==='admin')router.push('/admin');else{const frame=window.requestAnimationFrame(()=>setView('seller'));return()=>window.cancelAnimationFrame(frame)}}},[ready,user,router]);
 useEffect(()=>{if(ready&&demo)try{localStorage.setItem('mau-demo',JSON.stringify({items,settings,users,audit,reports}))}catch{}},[items,settings,users,audit,reports,ready,demo]);
 useEffect(()=>{if(ready)try{localStorage.setItem('mau-saved',JSON.stringify(saved))}catch{}},[saved,ready]);
-useEffect(()=>{if(!ready)return;const id=new URLSearchParams(window.location.search).get('listing');if(!id)return;const listing=items.find(item=>item.id===id&&item.status==='active');if(listing){setSelected(listing);setContact(null)}else setNotice('This listing is unavailable.');window.history.replaceState(null,'',window.location.pathname)},[ready,items]);
+useEffect(()=>{if(!ready)return;const id=new URLSearchParams(window.location.search).get('listing');if(!id)return;const listing=items.find(item=>item.id===id&&item.status==='active');window.history.replaceState(null,'',window.location.pathname);const frame=window.requestAnimationFrame(()=>{if(listing){setSelected(listing);setContact(null)}else setNotice('This listing is unavailable.')});return()=>window.cancelAnimationFrame(frame)},[ready,items]);
 useEffect(()=>{if(!notice)return;const t=setTimeout(()=>setNotice(''),6000);return()=>clearTimeout(t)},[notice]);
 useEffect(()=>{if(!support)return;const t=setTimeout(()=>{setSupport(null);setView('admin');setNotice('Support session expired.')},Math.max(0,new Date(support.expires_at).getTime()-Date.now()));return()=>clearTimeout(t)},[support]);
 useEffect(()=>{function esc(e:KeyboardEvent){if(e.key==='Escape'){setModal(null);setSelected(null)}}window.addEventListener('keydown',esc);document.body.style.overflow=modal||selected?'hidden':'';return()=>{window.removeEventListener('keydown',esc);document.body.style.overflow=''}},[modal,selected]);

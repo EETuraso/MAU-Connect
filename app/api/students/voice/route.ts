@@ -45,17 +45,18 @@ export async function GET(request: Request) {
   const id = new URL(request.url).searchParams.get('id') || '';
   if (!/^[0-9a-f-]{36}$/i.test(id)) return new Response(null, { status: 400 });
   try {
-    let message;
+    let message: { user_id: string; body?: string } | undefined;
     try {
-      message = await supabase('/rest/v1/rpc/student_chat_message', token, { method: 'POST', body: JSON.stringify({ target_message_id: id }) });
+      message = await supabase<{ user_id: string; body?: string }>('/rest/v1/rpc/student_chat_message', token, { method: 'POST', body: JSON.stringify({ target_message_id: id }) });
       if (!message?.body) throw new Error('Legacy message lookup');
     } catch {
-      const messages = await supabase('/rest/v1/rpc/student_room_messages', token, { method: 'POST', body: '{}' });
-      message = messages.find((item: { id: string }) => item.id === id);
+      const messages = await supabase<Array<{ id: string; user_id: string; body?: string }>>('/rest/v1/rpc/student_room_messages', token, { method: 'POST', body: '{}' });
+      message = messages.find(item => item.id === id);
     }
+    if (!message) return new Response(null, { status: 404 });
     const path = typeof message?.body === 'string' && message.body.startsWith(prefix) ? message.body.slice(prefix.length) : '';
     if (!pathPattern.test(path) || !path.startsWith(`${message.user_id}/`)) return new Response(null, { status: 404 });
-    const result = await supabase(`/storage/v1/object/sign/student-voice/${path}`, token, { method: 'POST', body: JSON.stringify({ expiresIn: 60 }) });
+    const result = await supabase<{ signedURL: string }>(`/storage/v1/object/sign/student-voice/${path}`, token, { method: 'POST', body: JSON.stringify({ expiresIn: 60 }) });
     return Response.redirect(`${supabaseUrl()}/storage/v1${result.signedURL}`, 302);
   } catch { return new Response(null, { status: 404 }); }
 }

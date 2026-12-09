@@ -85,7 +85,7 @@ export async function POST(request: Request) {
       const messageId = typeof body.id === 'string' ? body.id : '';
       const deleteFor = body.delete_for === 'everyone' ? 'everyone' : body.delete_for === 'me' ? 'me' : '';
       if (!uuid.test(messageId) || !deleteFor) return Response.json({ error: 'Invalid delete option.' }, { status: 400 });
-      const message = await supabase('/rest/v1/rpc/student_chat_message', token, {
+      const message = await supabase<{ user_id?: string; body?: string }>('/rest/v1/rpc/student_chat_message', token, {
         method: 'POST',
         body: JSON.stringify({ target_message_id: messageId }),
       });

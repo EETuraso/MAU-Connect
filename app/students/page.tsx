@@ -1,7 +1,7 @@
 /* eslint-disable react-hooks/set-state-in-effect, react-hooks/exhaustive-deps */
 'use client';
 
-import { ChangeEvent, FormEvent, Fragment, KeyboardEvent, ReactNode, useEffect, useRef, useState } from 'react';
+import { ChangeEvent, FormEvent, Fragment, KeyboardEvent, ReactNode, SyntheticEvent, TouchEvent, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { ArrowLeft, BookOpen, Camera, Check, CheckCheck, CircleAlert, Clock3, Copy, EyeOff, FileText, FileVideo, Forward, Image as ImageIcon, Info, MapPin, MessageCircle, MessageSquarePlus, Mic, MoreVertical, Newspaper, Phone, Pin, Plus, Reply, Search, Send, Smile, Square, Trash2, Users, Video, VolumeX, X } from 'lucide-react';
 import PasswordInput from '../password-input';
@@ -70,6 +70,10 @@ const preview = (body?: string | null) => {
   if (body.startsWith('[document]')) return '📄 Document';
   return body;
 };
+function createPendingMessage(user: Profile, chat: Chat, bodyValue: string, media?: Message['media'], quoted?: Message | null): Message {
+  const id = `pending-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  return { id, chat_id: chat.id, user_id: user.id, body: bodyValue, created_at: new Date().toISOString(), user, pending: true, status: 'sending', media, reply_to: quoted ? { body: quoted.body, user: quoted.user } : null };
+}
 
 export default function Students() {
   const [data, setData] = useState<Bootstrap | null>(null);
@@ -95,7 +99,6 @@ export default function Students() {
   const [chatSearch, setChatSearch] = useState('');
   const [chatMenuOpen, setChatMenuOpen] = useState(false);
   const [chatInfo, setChatInfo] = useState<ChatInfo | null>(null);
-  const [memberSearch, setMemberSearch] = useState('');
   const [messageMenuId, setMessageMenuId] = useState<string | null>(null);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [attachmentOpen, setAttachmentOpen] = useState(false);
@@ -275,8 +278,7 @@ export default function Students() {
 
   function addPendingMessage(bodyValue: string, media?: Message['media'], quoted?: Message | null) {
     if (!data?.user || !selectedChat) return null;
-    const id = `pending-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    const pending: Message = { id, chat_id: selectedChat.id, user_id: data.user.id, body: bodyValue, created_at: new Date().toISOString(), user: data.user, pending: true, status: 'sending', media, reply_to: quoted ? { body: quoted.body, user: quoted.user } : null };
+    const pending = createPendingMessage(data.user, selectedChat, bodyValue, media, quoted);
     setPendingMessages(previous => [...previous, pending]);
     return pending;
   }
@@ -343,21 +345,27 @@ export default function Students() {
 
   function onBodyChange(value: string, cursor = value.length) { setBody(value); updateMentionState(value, cursor); requestAnimationFrame(resizeComposer); }
 
-  function selectMention(profile: Profile) {
+  function selectMention(profile: Profile, textarea?: HTMLTextAreaElement | null) {
     if (mentionStart < 0) return;
     const end = mentionEnd >= mentionStart ? mentionEnd : body.length;
     const inserted = `@${mentionHandle(profile)} `;
     const next = `${body.slice(0, mentionStart)}${inserted}${body.slice(end)}`;
     const cursor = mentionStart + inserted.length;
     setBody(next); setMentionQuery(null); setMentionStart(-1); setMentionEnd(-1); setMentionIndex(0);
-    requestAnimationFrame(() => { input.current?.focus(); input.current?.setSelectionRange(cursor, cursor); resizeComposer(); });
+    if (textarea) requestAnimationFrame(() => {
+      textarea.focus();
+      textarea.setSelectionRange(cursor, cursor);
+      textarea.style.height = 'auto';
+      textarea.style.height = `${Math.min(Math.max(textarea.scrollHeight, 44), 120)}px`;
+      textarea.style.overflowY = textarea.scrollHeight > 120 ? 'auto' : 'hidden';
+    });
   }
 
   function onBodyKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (mentionQuery !== null && mentionOptions.length) {
       if (event.key === 'ArrowDown') { event.preventDefault(); setMentionIndex(index => (index + 1) % mentionOptions.length); return; }
       if (event.key === 'ArrowUp') { event.preventDefault(); setMentionIndex(index => (index - 1 + mentionOptions.length) % mentionOptions.length); return; }
-      if (event.key === 'Enter' || event.key === 'Tab') { event.preventDefault(); selectMention(mentionOptions[mentionIndex]); return; }
+      if (event.key === 'Enter' || event.key === 'Tab') { event.preventDefault(); selectMention(mentionOptions[mentionIndex], event.currentTarget); return; }
       if (event.key === 'Escape') { event.preventDefault(); setMentionQuery(null); setMentionStart(-1); setMentionEnd(-1); return; }
     }
     if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void sendText(); }
@@ -441,7 +449,6 @@ export default function Students() {
     try {
       const result = await read<{ info: ChatInfo }>(await fetch(`/api/students/chat?info=${encodeURIComponent(selectedChat.id)}`, { cache: 'no-store' }));
       setChatInfo(result.info);
-      setMemberSearch('');
       setChatMenuOpen(false);
     } catch (error) { setNotice((error as Error).message); }
   }
@@ -573,8 +580,16 @@ export default function Students() {
   }
 
   function beginReply(message: Message) { setReplyTo(message); setMessageMenuId(null); requestAnimationFrame(() => input.current?.focus()); }
-  function beginHold(id: string) { if (holdTimer.current) clearTimeout(holdTimer.current); holdTimer.current = setTimeout(() => setMessageMenuId(id), 550); }
+  function beginHold(event: TouchEvent<HTMLElement>) {
+    const id = event.currentTarget.dataset.messageId;
+    if (!id) return;
+    if (holdTimer.current) clearTimeout(holdTimer.current);
+    holdTimer.current = setTimeout(() => setMessageMenuId(id), 550);
+  }
   function endHold() { if (holdTimer.current) clearTimeout(holdTimer.current); }
+  function onComposerSelect(event: SyntheticEvent<HTMLTextAreaElement>) {
+    updateMentionState(event.currentTarget.value, event.currentTarget.selectionStart || 0);
+  }
 
   function chooseAttachment(kind: 'document' | 'camera' | 'gallery' | 'audio' | 'location' | 'contact' | 'poll') {
     setAttachmentOpen(false);
@@ -660,7 +675,7 @@ export default function Students() {
                 const isDocument = /^\[document\][0-9a-f-]{36}\/[0-9a-f-]{36}\.pdf$/i.test(message.body);
                 const mediaBubble = isImage || isVideo || isViewOnce;
                 const messageReactions = reactions[message.id] || [];
-                return <Fragment key={message.id}>{(!previous || dayKey(previous.created_at) !== dayKey(message.created_at)) && <div className={styles.dateSeparator}><span>{dateLabel(message.created_at)}</span></div>}{selectedChat.unread > 0 && index === Math.max(0, visibleMessages.length - selectedChat.unread) && <div className={styles.unreadDivider}><span>UNREAD MESSAGES</span></div>}<article className={`${styles.message} ${mine ? styles.mine : ''} ${grouped ? styles.messageGrouped : ''}`} onContextMenu={event => { event.preventDefault(); setMessageMenuId(message.id); }} onTouchStart={() => beginHold(message.id)} onTouchEnd={endHold} onTouchMove={endHold}>
+                return <Fragment key={message.id}>{(!previous || dayKey(previous.created_at) !== dayKey(message.created_at)) && <div className={styles.dateSeparator}><span>{dateLabel(message.created_at)}</span></div>}{selectedChat.unread > 0 && index === Math.max(0, visibleMessages.length - selectedChat.unread) && <div className={styles.unreadDivider}><span>UNREAD MESSAGES</span></div>}<article data-message-id={message.id} className={`${styles.message} ${mine ? styles.mine : ''} ${grouped ? styles.messageGrouped : ''}`} onContextMenu={event => { event.preventDefault(); setMessageMenuId(message.id); }} onTouchStart={beginHold} onTouchEnd={endHold} onTouchMove={endHold}>
                   {!mine ? grouped ? <span className={styles.messageAvatarSpacer}/> : <span className={styles.messageAvatar}>{message.user.avatar_url ? <img src={message.user.avatar_url} alt={`${label(message.user)}'s profile picture`}/> : initials(message.user)}</span> : null}
                   <div className={`${styles.bubble} ${mediaBubble ? styles.mediaBubble : ''}`}>
                     {!mine && selectedChat.kind === 'group' && !grouped && <strong style={{ color: senderColor(message.user_id) }}>{label(message.user)}</strong>}
@@ -678,7 +693,7 @@ export default function Students() {
               {replyTo && <div className={styles.replyComposer}><div><strong>Replying to {label(replyTo.user)}</strong><span>{preview(replyTo.body)}</span></div><button type="button" onClick={() => setReplyTo(null)} aria-label="Cancel reply"><X size={17}/></button></div>}
               {pollOpen && <div className={styles.pollComposer}><div className={styles.pollComposerHeader}><strong>Create poll</strong><button type="button" onClick={() => setPollOpen(false)} aria-label="Close poll"><X size={17}/></button></div><label>Question<input value={pollQuestion} onChange={event => setPollQuestion(event.target.value)} maxLength={160} placeholder="Ask the community"/></label>{pollOptions.map((option, index) => <label key={index}>Option {index + 1}<input value={option} onChange={event => setPollOptions(previous => previous.map((value, optionIndex) => optionIndex === index ? event.target.value : value))} maxLength={80} placeholder={`Option ${index + 1}`}/>{pollOptions.length > 2 && <button type="button" className={styles.pollRemoveOption} onClick={() => setPollOptions(previous => previous.filter((_, optionIndex) => optionIndex !== index))} aria-label={`Remove option ${index + 1}`}><X size={14}/></button>}</label>)}{pollOptions.length < 6 && <button type="button" className={styles.pollAddOption} onClick={() => setPollOptions(previous => [...previous, ''])}><Plus size={15}/> Add option</button>}<button type="button" className={styles.primary} disabled={!pollQuestion.trim() || pollOptions.filter(option => option.trim()).length < 2} onClick={() => void sendPoll()}>Send poll</button></div>}
               {contactShareOpen && <div className={styles.contactSharePicker}><div className={styles.contactShareHeader}><strong>Share a contact</strong><button type="button" onClick={() => setContactShareOpen(false)} aria-label="Close contact picker"><X size={17}/></button></div>{data.contacts.length ? data.contacts.map(contact => <button type="button" className={styles.contactShareRow} key={contact.id} onClick={() => void shareContact(contact)}><span>{contact.avatar_url ? <img src={contact.avatar_url} alt=""/> : initials(contact)}</span><span><strong>{label(contact)}</strong><small>{contact.username ? `@${contact.username}` : 'Student'}</small></span></button>) : <p className={styles.emptyContacts}>No other students yet.</p>}</div>}
-              <div className={styles.composerRow}><button type="button" className={styles.emojiButton} aria-label={emojiOpen ? 'Close emoji picker' : 'Open emoji picker'} aria-expanded={emojiOpen} onClick={() => setEmojiOpen(!emojiOpen)}><Smile size={22}/></button><div className={styles.composerField}><textarea ref={input} value={body} onChange={event => onBodyChange(event.target.value, event.target.selectionStart)} onKeyDown={onBodyKeyDown} onSelect={() => { if (input.current) updateMentionState(input.current.value, input.current.selectionStart || 0); }} maxLength={1000} rows={1} aria-label="Message" placeholder="Type a message" aria-autocomplete="list" aria-controls="student-mention-list"/><button type="button" className={styles.attachButton} onClick={() => { setAttachmentOpen(!attachmentOpen); setEmojiOpen(false); }} aria-label="Attach" aria-expanded={attachmentOpen}><Plus size={21}/></button>{emojiOpen && <div className={styles.emojiPicker} aria-label="Choose an emoji">{emojis.map(emoji => <button type="button" key={emoji} onClick={() => addEmoji(emoji)} aria-label={`Add ${emoji}`}>{emoji}</button>)}</div>}{mentionQuery !== null && <div className={styles.mentionPicker} id="student-mention-list" role="listbox" aria-label="Mention a student">{mentionOptions.length ? mentionOptions.map((profile, index) => <button type="button" role="option" aria-selected={mentionIndex === index} className={`${styles.mentionOption} ${mentionIndex === index ? styles.mentionOptionActive : ''}`} key={profile.id} onMouseDown={event => event.preventDefault()} onClick={() => selectMention(profile)}><span className={styles.mentionAvatar}>{profile.avatar_url ? <img src={profile.avatar_url} alt=""/> : initials(profile)}</span><span className={styles.mentionCopy}><strong>@{mentionHandle(profile)}</strong><small>{label(profile)}</small></span></button>) : <p className={styles.mentionEmpty}>No matching students</p>}</div>}</div><button type="button" className={styles.cameraButton} onClick={() => cameraInput.current?.click()} aria-label="Camera"><Camera size={21}/></button>{body.trim() ? <button type="submit" className={styles.sendButton} aria-label="Send message" disabled={busy || sending}><Send size={20}/></button> : <button type="button" className={styles.sendButton} disabled={busy || sending} onClick={() => void startRecording()} aria-label="Record voice note"><Mic size={20}/></button>}</div>
+              <div className={styles.composerRow}><button type="button" className={styles.emojiButton} aria-label={emojiOpen ? 'Close emoji picker' : 'Open emoji picker'} aria-expanded={emojiOpen} onClick={() => setEmojiOpen(!emojiOpen)}><Smile size={22}/></button><div className={styles.composerField}><textarea ref={input} value={body} onChange={event => onBodyChange(event.target.value, event.target.selectionStart)} onKeyDown={onBodyKeyDown} onSelect={onComposerSelect} maxLength={1000} rows={1} aria-label="Message" placeholder="Type a message" aria-autocomplete="list" aria-controls="student-mention-list"/><button type="button" className={styles.attachButton} onClick={() => { setAttachmentOpen(!attachmentOpen); setEmojiOpen(false); }} aria-label="Attach" aria-expanded={attachmentOpen}><Plus size={21}/></button>{emojiOpen && <div className={styles.emojiPicker} aria-label="Choose an emoji">{emojis.map(emoji => <button type="button" key={emoji} onClick={() => addEmoji(emoji)} aria-label={`Add ${emoji}`}>{emoji}</button>)}</div>}{mentionQuery !== null && <div className={styles.mentionPicker} id="student-mention-list" role="listbox" aria-label="Mention a student">{mentionOptions.length ? mentionOptions.map((profile, index) => <button type="button" role="option" aria-selected={mentionIndex === index} className={`${styles.mentionOption} ${mentionIndex === index ? styles.mentionOptionActive : ''}`} key={profile.id} onMouseDown={event => event.preventDefault()} onClick={event => selectMention(profile, event.currentTarget.parentElement?.parentElement?.querySelector('textarea'))}><span className={styles.mentionAvatar}>{profile.avatar_url ? <img src={profile.avatar_url} alt=""/> : initials(profile)}</span><span className={styles.mentionCopy}><strong>@{mentionHandle(profile)}</strong><small>{label(profile)}</small></span></button>) : <p className={styles.mentionEmpty}>No matching students</p>}</div>}</div><button type="button" className={styles.cameraButton} onClick={() => chooseAttachment('camera')} aria-label="Camera"><Camera size={21}/></button>{body.trim() ? <button type="submit" className={styles.sendButton} aria-label="Send message" disabled={busy || sending}><Send size={20}/></button> : <button type="button" className={styles.sendButton} disabled={busy || sending} onClick={() => void startRecording()} aria-label="Record voice note"><Mic size={20}/></button>}</div>
               {attachmentOpen && <div className={styles.attachSheet} role="dialog" aria-label="Attach menu"><div className={styles.attachSheetHandle}/><strong>Attach</strong><div className={styles.attachGrid}>{([['document', FileText, 'Document'], ['camera', Camera, 'Camera'], ['gallery', ImageIcon, 'Gallery'], ['audio', Mic, 'Audio'], ['location', MapPin, 'Location'], ['contact', Users, 'Contact'], ['poll', Plus, 'Poll']] as const).map(([kind, Icon, name]) => <button type="button" key={kind} onClick={() => chooseAttachment(kind)}><span className={styles.attachIcon}><Icon size={21}/></span><small>{name}</small></button>)}</div></div>}
               <input ref={attachmentInput} type="file" accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime" disabled={busy || sending} onChange={handleMediaFile}/><input ref={documentInput} type="file" accept="application/pdf" disabled={busy || sending} onChange={sendDocument}/><input ref={cameraInput} type="file" accept="image/*,video/*" capture="environment" disabled={busy || sending} onChange={handleMediaFile}/>
             </form>}

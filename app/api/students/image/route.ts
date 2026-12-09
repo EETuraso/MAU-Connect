@@ -48,8 +48,8 @@ export async function PUT(request: Request) {
   const id = new URL(request.url).searchParams.get('id') || '';
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return new Response(null, { status: 400 });
   try {
-    const photo = await supabase('/rest/v1/rpc/open_student_view_once', token, { method: 'POST', body: JSON.stringify({ message_id: id }) });
-    if (!photo?.data || !['image/jpeg', 'image/png', 'image/webp'].includes(photo.type)) return new Response(null, { status: 404 });
+    const photo = await supabase<{ data?: string; type?: string }>('/rest/v1/rpc/open_student_view_once', token, { method: 'POST', body: JSON.stringify({ message_id: id }) });
+    if (typeof photo?.data !== 'string' || typeof photo.type !== 'string' || !['image/jpeg', 'image/png', 'image/webp'].includes(photo.type)) return new Response(null, { status: 404 });
     return new Response(Buffer.from(photo.data, 'base64'), { headers: { 'Content-Type': photo.type, 'Cache-Control': 'no-store, private', 'X-Content-Type-Options': 'nosniff' } });
   } catch { return new Response(null, { status: 404 }); }
 }
@@ -61,17 +61,18 @@ export async function GET(request: Request) {
   const id = new URL(request.url).searchParams.get('id') || '';
   if (!/^[0-9a-f-]{36}$/i.test(id)) return new Response(null, { status: 400 });
   try {
-    let message;
+    let message: { id: string; user_id: string; body?: string } | undefined;
     try {
-      message = await supabase('/rest/v1/rpc/student_chat_message', token, { method: 'POST', body: JSON.stringify({ target_message_id: id }) });
+      message = await supabase<{ id: string; user_id: string; body?: string }>('/rest/v1/rpc/student_chat_message', token, { method: 'POST', body: JSON.stringify({ target_message_id: id }) });
       if (!message?.body) throw new Error('Legacy message lookup');
     } catch {
-      const messages = await supabase('/rest/v1/rpc/student_room_messages', token, { method: 'POST', body: '{}' });
-      message = messages.find((item: { id: string }) => item.id === id);
+      const messages = await supabase<Array<{ id: string; user_id: string; body?: string }>>('/rest/v1/rpc/student_room_messages', token, { method: 'POST', body: '{}' });
+      message = messages.find(item => item.id === id);
     }
+    if (!message) return new Response(null, { status: 404 });
     const match = typeof message?.body === 'string' ? /^\[image\]([0-9a-f-]{36}\/[0-9a-f-]{36}\.(?:jpg|png|webp))$/i.exec(message.body) : null;
     if (!match || !match[1].startsWith(`${message.user_id}/`)) return new Response(null, { status: 404 });
-    const result = await supabase(`/storage/v1/object/sign/student-chat-images/${match[1]}`, token, { method: 'POST', body: JSON.stringify({ expiresIn: 60 }) });
+    const result = await supabase<{ signedURL: string }>(`/storage/v1/object/sign/student-chat-images/${match[1]}`, token, { method: 'POST', body: JSON.stringify({ expiresIn: 60 }) });
     return Response.redirect(`${supabaseUrl()}/storage/v1${result.signedURL}`, 302);
   } catch { return new Response(null, { status: 404 }); }
 }

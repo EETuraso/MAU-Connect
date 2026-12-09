@@ -7,10 +7,13 @@ export default function ResetForm() {
   const [email, setEmail] = useState(''), [token, setToken] = useState(''), [password, setPassword] = useState(''), [confirm, setConfirm] = useState('');
   const [message, setMessage] = useState(''), [error, setError] = useState(''), [busy, setBusy] = useState(false);
   useEffect(() => {
-    const hash = new URLSearchParams(window.location.hash.slice(1));
-    if (hash.get('type') === 'recovery' && hash.get('access_token')) setToken(hash.get('access_token')!);
-    else if (hash.get('error')) setError(hash.get('error_description') || 'This recovery link is invalid or expired.');
-    if (window.location.hash) window.history.replaceState(null, '', window.location.pathname);
+    const frame = window.requestAnimationFrame(() => {
+      const hash = new URLSearchParams(window.location.hash.slice(1));
+      if (hash.get('type') === 'recovery' && hash.get('access_token')) setToken(hash.get('access_token')!);
+      else if (hash.get('error')) setError(hash.get('error_description') || 'This recovery link is invalid or expired.');
+      if (window.location.hash) window.history.replaceState(null, '', window.location.pathname);
+    });
+    return () => window.cancelAnimationFrame(frame);
   }, []);
   async function submit(event: FormEvent) {
     event.preventDefault(); setBusy(true); setError(''); setMessage('');
