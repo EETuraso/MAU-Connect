@@ -75,6 +75,11 @@ In repository settings, protect `main` and require the **Lint, types, tests and 
 | `ENABLE_EXPERIMENTAL_COREPACK` | `1` | Every Vercel build, to use pinned pnpm |
 | `SUPABASE_URL` | Your Supabase project HTTPS URL | Live marketplace and admin accounts |
 | `SUPABASE_ANON_KEY` | That project's legacy anon JWT key | Live marketplace and admin accounts |
+| `LIVEKIT_URL` | Your LiveKit WebSocket URL (`wss://...`) | Student Block audio/video calls |
+| `LIVEKIT_API_KEY` | Your LiveKit project API key | Student Block audio/video calls |
+| `LIVEKIT_API_SECRET` | Your LiveKit project API secret | Student Block audio/video calls |
+
+LiveKit values are server-only. Do not prefix them with `NEXT_PUBLIC_` or commit them; calls return an explicit configuration error until all three are set in the deployment environment.
 
 4. [vercel.json](./vercel.json) supplies `corepack pnpm install --frozen-lockfile` and `corepack pnpm run build`. Leave the output directory at the Next.js default. The optional Sites/Vinext scripts are not the Vercel build path, and this app cannot be hosted as a static GitHub Pages export because it uses server routes and cookies.
 5. Deploy, then set Supabase Auth's Site URL to the resulting production domain. Environment changes apply to new deployments, so redeploy after adding or changing variables.

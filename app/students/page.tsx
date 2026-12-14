@@ -1,11 +1,12 @@
 /* eslint-disable react-hooks/set-state-in-effect, react-hooks/exhaustive-deps */
 'use client';
 
-import { ChangeEvent, FormEvent, Fragment, KeyboardEvent, ReactNode, SyntheticEvent, TouchEvent, useEffect, useRef, useState } from 'react';
+import { ChangeEvent, FormEvent, Fragment, KeyboardEvent, ReactNode, SyntheticEvent, TouchEvent, useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { ArrowLeft, BookOpen, Camera, Check, CheckCheck, CircleAlert, Clock3, Copy, EyeOff, FileText, FileVideo, Forward, Image as ImageIcon, Info, MapPin, MessageCircle, MessageSquarePlus, Mic, MoreVertical, Newspaper, Phone, Pin, Plus, Reply, Search, Send, Smile, Square, Trash2, Users, Video, VolumeX, X } from 'lucide-react';
 import PasswordInput from '../password-input';
 import ThemeToggle from '../../components/theme-toggle';
+import { CallRoom, IncomingCallPrompt, type CallSession, type IncomingCall } from './call-room';
 import styles from './students.module.css';
 
 type Profile = { id: string; name?: string; username?: string | null; avatar_url?: string | null };
@@ -79,6 +80,12 @@ export default function Students() {
   const [data, setData] = useState<Bootstrap | null>(null);
   const [authMode, setAuthMode] = useState<'signin' | 'signup'>('signin');
   const [notice, setNotice] = useState('');
+  const [activeCall, setActiveCall] = useState<CallSession | null>(null);
+  const [incomingCall, setIncomingCall] = useState<IncomingCall | null>(null);
+  const [dismissedCallId, setDismissedCallId] = useState('');
+  const [callBusy, setCallBusy] = useState(false);
+  const [callError, setCallError] = useState('');
+  const [callStatusError, setCallStatusError] = useState('');
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [body, setBody] = useState('');
@@ -156,6 +163,38 @@ export default function Students() {
       ? `${chatInfo.members.filter(member => member.id !== data?.user?.id).slice(0, 3).map(label).join(', ') || 'You'}${chatInfo.members.length > 4 ? ` + ${chatInfo.members.length - 4} more` : ''}`
       : 'tap here for group info'
     : 'tap here for contact info';
+
+  useEffect(() => {
+    setIncomingCall(null);
+    setCallStatusError('');
+    if (!data?.user || !selectedChat?.id || activeCall) return;
+    let cancelled = false;
+    let interval: ReturnType<typeof setInterval> | null = null;
+    let hadError = false;
+    const pollCall = async () => {
+      try {
+        const result = await read<{ call: IncomingCall | null }>(await fetch(`/api/students/calls?chat_id=${encodeURIComponent(selectedChat.id)}`, { cache: 'no-store' }));
+        if (cancelled) return;
+        if (hadError) { setCallStatusError(''); hadError = false; }
+        if (!result.call) {
+          setIncomingCall(null);
+          setDismissedCallId('');
+        } else {
+          setIncomingCall(result.call.callerId !== data.user?.id && result.call.callId !== dismissedCallId ? result.call : null);
+        }
+      } catch (error) {
+        if (cancelled) return;
+        hadError = true;
+        setCallStatusError((error as Error).message);
+      }
+    };
+    void pollCall();
+    interval = setInterval(() => { void pollCall(); }, 5000);
+    return () => {
+      cancelled = true;
+      if (interval) clearInterval(interval);
+    };
+  }, [data?.user?.id, selectedChat?.id, activeCall?.callId, dismissedCallId]);
 
   useEffect(() => {
     if (!data?.user?.id) return;
@@ -634,6 +673,49 @@ export default function Students() {
     await sendText(payload);
   }
 
+  const finishCall = useCallback(() => setActiveCall(null), []);
+
+  async function startCall(callType: 'audio' | 'video') {
+    if (!selectedChat) return;
+    setCallBusy(true);
+    setCallError('');
+    try {
+      const call = await read<CallSession>(await post('/api/students/calls', {
+        action: 'start',
+        chat_id: selectedChat.id,
+        call_type: callType,
+      }));
+      setActiveCall(call);
+    } catch (error) {
+      setCallError((error as Error).message);
+    } finally {
+      setCallBusy(false);
+    }
+  }
+
+  async function joinCall() {
+    if (!selectedChat) return;
+    setCallBusy(true);
+    setCallError('');
+    try {
+      const call = await read<CallSession>(await post('/api/students/calls', {
+        action: 'join',
+        chat_id: selectedChat.id,
+      }));
+      setActiveCall(call);
+      setIncomingCall(null);
+    } catch (error) {
+      setCallError((error as Error).message);
+    } finally {
+      setCallBusy(false);
+    }
+  }
+
+  function dismissCall() {
+    if (incomingCall) setDismissedCallId(incomingCall.callId);
+    setIncomingCall(null);
+  }
+
   function renderStatus(message: Message, mine: boolean) {
     if (!mine) return null;
     if (message.failed) return <button type="button" className={styles.failedStatus} onClick={() => void retryMessage(message)} aria-label="Retry sending message"><CircleAlert size={15}/></button>;
@@ -644,6 +726,16 @@ export default function Students() {
 
   return <main className={`${styles.page} ${data?.user ? styles.chatPage : ''}`}>
     {openedPhoto && <div className={styles.photoOverlay} role="dialog" aria-modal="true" aria-label="View-once photo"><button type="button" onClick={() => setOpenedPhoto(null)} aria-label="Close photo"><X size={25}/></button><img src={openedPhoto} alt="View-once photo"/></div>}
+    {callError && <div className={styles.notice} role="alert">{callError}</div>}
+    {!callError && callStatusError && <div className={styles.notice} role="alert">{callStatusError}</div>}
+    {activeCall && <CallRoom call={activeCall} profiles={mentionProfiles} onEnd={finishCall}/>}
+    {incomingCall && !activeCall && <IncomingCallPrompt
+      call={incomingCall}
+      callerName={label(data?.contacts.find(profile => profile.id === incomingCall.callerId) || chatInfo?.members.find(profile => profile.id === incomingCall.callerId))}
+      onAccept={() => void joinCall()}
+      onDecline={dismissCall}
+      busy={callBusy}
+    />}
     {!data?.user && <header className={styles.header}><Link href="/" className={styles.back}><ArrowLeft size={16}/> Marketplace</Link><div><span className={styles.eyebrow}>MAU CONNECT STUDENT COMMUNITY</span><h1>Student Block</h1><p>Private student messaging for study, support and everyday campus life.</p></div><div className={styles.headerActions}><ThemeToggle/></div></header>}
     {notice && <div className={styles.notice} role="status">{notice}</div>}
     {loading ? <p>Opening Student Block...</p> : !data ? <button className={styles.primary} onClick={open}>Try again</button> : !data.user ? <section className={styles.join}><div className={styles.joinIcon}><Users size={28}/></div><h2>Join the student community</h2><p>Sign in or create an account to chat and access study materials.</p><form onSubmit={authenticate}>
@@ -659,7 +751,7 @@ export default function Students() {
         </aside>
         <section className={styles.chatPane} aria-label={selectedChat ? selectedChat.display_name : 'Chat'}>
           {selectedChat ? <>
-            <div className={styles.chatTopbar}><button type="button" className={styles.mobileBack} onClick={() => setMobileChatOpen(false)} aria-label="Back to chats"><ArrowLeft size={21}/></button><button type="button" className={styles.chatTopAvatarButton} onClick={() => void openChatInfo()} aria-label={`Open ${selectedChat.kind === 'group' ? 'group' : 'chat'} info`}><span className={styles.chatTopAvatar}>{selectedChat.avatar_url ? <img src={selectedChat.avatar_url} alt=""/> : selectedChat.kind === 'group' ? <Users size={20}/> : initials({ name: selectedChat.display_name })}</span></button><button type="button" className={styles.chatTopIdentity} onClick={() => void openChatInfo()} aria-label={`Open ${selectedChat.kind === 'group' ? 'group' : 'chat'} info`}><strong>{selectedChat.display_name}</strong><small>{chatSubtitle}</small></button><div className={styles.chatTopActions}><button type="button" onClick={() => setNotice('Voice calls are not enabled yet.')} aria-label="Start voice call"><Phone size={18}/></button><button type="button" onClick={() => setNotice('Video calls are not enabled yet.')} aria-label="Start video call"><Video size={19}/></button><button type="button" onClick={() => { setChatSearchOpen(previous => !previous); setChatMenuOpen(false); }} aria-label="Search in chat" aria-expanded={chatSearchOpen}><Search size={19}/></button><button type="button" onClick={() => { setChatMenuOpen(previous => !previous); setChatSearchOpen(false); }} aria-label="More chat options" aria-expanded={chatMenuOpen}><MoreVertical size={19}/></button>{chatMenuOpen && <div className={styles.chatMenu}><button type="button" onClick={() => void openChatInfo()}>Group info</button><button type="button" onClick={() => { setChatSearchOpen(true); setChatMenuOpen(false); }}>Search</button><button type="button" onClick={() => { setNotice('Shared media will appear here when available.'); setChatMenuOpen(false); }}>Media, links and docs</button><button type="button" onClick={() => toggleMuted(selectedChat.id)}>{mutedCurrentChat ? 'Unmute notifications' : 'Mute notifications'}</button><button type="button" onClick={() => togglePinned(selectedChat.id)}>{pinnedChats.includes(selectedChat.id) ? 'Unpin chat' : 'Pin chat'}</button><button type="button" onClick={() => { setNotice('Exit group is not available yet.'); setChatMenuOpen(false); }}>Exit group</button><button type="button" onClick={() => { void loadMessages(selectedChat.id); setChatMenuOpen(false); }}>Refresh messages</button></div>}</div></div>
+            <div className={styles.chatTopbar}><button type="button" className={styles.mobileBack} onClick={() => setMobileChatOpen(false)} aria-label="Back to chats"><ArrowLeft size={21}/></button><button type="button" className={styles.chatTopAvatarButton} onClick={() => void openChatInfo()} aria-label={`Open ${selectedChat.kind === 'group' ? 'group' : 'chat'} info`}><span className={styles.chatTopAvatar}>{selectedChat.avatar_url ? <img src={selectedChat.avatar_url} alt=""/> : selectedChat.kind === 'group' ? <Users size={20}/> : initials({ name: selectedChat.display_name })}</span></button><button type="button" className={styles.chatTopIdentity} onClick={() => void openChatInfo()} aria-label={`Open ${selectedChat.kind === 'group' ? 'group' : 'chat'} info`}><strong>{selectedChat.display_name}</strong><small>{chatSubtitle}</small></button><div className={styles.chatTopActions}><button type="button" onClick={() => void startCall('audio')} aria-label="Start voice call" disabled={callBusy || Boolean(activeCall)}><Phone size={18}/></button><button type="button" onClick={() => void startCall('video')} aria-label="Start video call" disabled={callBusy || Boolean(activeCall)}><Video size={19}/></button><button type="button" onClick={() => { setChatSearchOpen(previous => !previous); setChatMenuOpen(false); }} aria-label="Search in chat" aria-expanded={chatSearchOpen}><Search size={19}/></button><button type="button" onClick={() => { setChatMenuOpen(previous => !previous); setChatSearchOpen(false); }} aria-label="More chat options" aria-expanded={chatMenuOpen}><MoreVertical size={19}/></button>{chatMenuOpen && <div className={styles.chatMenu}><button type="button" onClick={() => void openChatInfo()}>Group info</button><button type="button" onClick={() => { setChatSearchOpen(true); setChatMenuOpen(false); }}>Search</button><button type="button" onClick={() => { setNotice('Shared media will appear here when available.'); setChatMenuOpen(false); }}>Media, links and docs</button><button type="button" onClick={() => toggleMuted(selectedChat.id)}>{mutedCurrentChat ? 'Unmute notifications' : 'Mute notifications'}</button><button type="button" onClick={() => togglePinned(selectedChat.id)}>{pinnedChats.includes(selectedChat.id) ? 'Unpin chat' : 'Pin chat'}</button><button type="button" onClick={() => { setNotice('Exit group is not available yet.'); setChatMenuOpen(false); }}>Exit group</button><button type="button" onClick={() => { void loadMessages(selectedChat.id); setChatMenuOpen(false); }}>Refresh messages</button></div>}</div></div>
             {chatSearchOpen && <div className={styles.inChatSearch}><Search size={16}/><input autoFocus value={chatSearch} onChange={event => setChatSearch(event.target.value)} placeholder="Search messages" aria-label="Search messages"/><button type="button" onClick={() => { setChatSearch(''); setChatSearchOpen(false); }} aria-label="Close message search"><X size={17}/></button></div>}
             {chatInfo && <aside className={styles.chatInfoPanel} aria-label="Chat information"><div className={styles.chatInfoHeader}><button type="button" onClick={() => setChatInfo(null)} aria-label="Close chat information"><ArrowLeft size={21}/></button><strong>{chatInfo.kind === 'group' ? 'Group info' : 'Contact info'}</strong><button type="button" onClick={() => setChatInfo(null)} aria-label="Close chat information"><X size={19}/></button></div><div className={styles.chatInfoHero}><span className={styles.chatInfoAvatar}>{selectedChat.avatar_url ? <img src={selectedChat.avatar_url} alt=""/> : selectedChat.kind === 'group' ? <Users size={34}/> : initials({ name: selectedChat.display_name })}</span><h2>{chatInfo.name || selectedChat.display_name}</h2><p>{chatInfo.kind === 'group' ? `${chatInfo.members.length} members` : 'Student contact'}</p></div><div className={styles.chatInfoSection}><strong><Info size={16}/> About this chat</strong><p>{chatInfo.kind === 'group' ? 'Study, support and everyday campus life.' : 'A private Student Block conversation.'}</p></div><div className={styles.chatInfoSection}><strong><Users size={16}/> {chatInfo.members.length} members</strong>{chatInfo.members.map(member => <div className={styles.memberRow} key={member.id}><span>{member.avatar_url ? <img src={member.avatar_url} alt=""/> : initials(member)}</span><strong>{label(member)}</strong>{member.id === data.user?.id && <small>You</small>}</div>)}</div></aside>}
             {wallpaperOpen && <div className={styles.wallpaperPicker} aria-label="Chat wallpaper"><div className={styles.wallpaperTitle}><div><strong>Chat wallpaper</strong><small>Only visible to you on this device</small></div><button type="button" onClick={() => setWallpaperOpen(false)} aria-label="Close wallpaper picker"><X size={18}/></button></div><div className={styles.wallpaperOptions}>{wallpapers.map(option => <button type="button" key={option.id} onClick={() => chooseWallpaper(option.id)} aria-pressed={wallpaper === option.id}><span style={{ backgroundColor: option.color }}/>{option.name}</button>)}</div><label className={styles.wallpaperUpload}><ImageIcon size={16}/> Choose a photo<input type="file" accept="image/*" onChange={uploadWallpaper}/></label><small className={styles.wallpaperHint}>Photos up to 20 MB</small>{wallpaperError && <p className={styles.wallpaperError} role="alert">{wallpaperError}</p>}</div>}
